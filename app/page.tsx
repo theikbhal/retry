@@ -48,6 +48,7 @@ export default function Page() {
   const [fitPage, setFitPage] = useState(true)
   const [particles, setParticles] = useState<Particle[]>([])
   const [showHelp, setShowHelp] = useState(false)
+  const [confirmResetAll, setConfirmResetAll] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const gridAreaRef = useRef<HTMLDivElement>(null)
@@ -174,6 +175,13 @@ export default function Page() {
     setFocused(0)
   }, [key])
 
+  const resetAll = useCallback(() => {
+    setStore({})
+    localStorage.setItem(SESSION_KEY, JSON.stringify({}))
+    setFocused(0)
+    setConfirmResetAll(false)
+  }, [])
+
   const handleKey = useCallback((e: React.KeyboardEvent) => {
     const keyMap: Record<string, number> = {
       ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols,
@@ -268,6 +276,30 @@ export default function Page() {
         </div>
       )}
 
+      {/* Confirm Reset All */}
+      {confirmResetAll && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.6)' }} onClick={() => setConfirmResetAll(false)}>
+          <div className="rounded-xl p-5 max-w-xs w-full text-sm text-center"
+            style={{ background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--cell-border)' }}
+            onClick={e => e.stopPropagation()}>
+            <p className="mb-4 font-semibold">Reset ALL progress?</p>
+            <p className="text-xs opacity-60 mb-4">This clears every session, sub-task, and count.</p>
+            <div className="flex gap-2">
+              <button onClick={() => setConfirmResetAll(false)}
+                className="flex-1 py-2 rounded-lg text-sm" style={{ background: 'var(--tab-bg)' }}>
+                Cancel
+              </button>
+              <button onClick={resetAll}
+                className="flex-1 py-2 rounded-lg text-sm font-semibold text-white"
+                style={{ background: '#ef4444' }}>
+                Reset All
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header */}
       <header className="flex items-center justify-between px-2 py-1 sticky top-0 z-10"
         style={{ background: 'var(--bg)', borderBottom: '1px solid var(--cell-border)' }}>
@@ -286,6 +318,10 @@ export default function Page() {
               {fitPage ? '∞' : '⇱'}
             </button>
           )}
+              <button onClick={() => setConfirmResetAll(true)}
+            className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--tab-bg)' }}>
+            ↺A
+          </button>
           <button onClick={() => setShowHelp(true)}
             className="text-xs px-2 py-0.5 rounded font-bold" style={{ background: 'var(--tab-bg)' }}>
             ?

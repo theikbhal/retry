@@ -18,6 +18,23 @@ function storageKey(session: Session, sub: number, tab: number) {
   return `${session}-${sub}-${tab}`
 }
 
+interface Particle {
+  id: number
+  x: number
+  y: number
+  vx: number
+  vy: number
+  life: number
+  color: string
+  char: string
+  size: number
+}
+
+const COLORS = ['#ff0', '#f0f', '#0ff', '#f00', '#0f0', '#00f', '#ff8800', '#ff0088']
+const CHARS = ['✦', '✧', '★', '☆', '•', '♦', '♥', '●', '❖', '✦']
+
+let pid = 0
+
 export default function Page() {
   const [mounted, setMounted] = useState(false)
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
@@ -28,8 +45,12 @@ export default function Page() {
   const [cols, setColsState] = useState(10)
   const [store, setStore] = useState<Store>({})
   const [focused, setFocused] = useState(0)
+  const [fitPage, setFitPage] = useState(true)
+  const [particles, setParticles] = useState<Particle[]>([])
+  const [shaking, setShaking] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const gridAreaRef = useRef<HTMLDivElement>(null)
 
   const target = TABS[tab]
   const key = storageKey(session, subTask, tab)
@@ -75,6 +96,90 @@ export default function Page() {
     return () => window.removeEventListener('resize', calc)
   }, [])
 
+  // Keep fitPage true for small grids, allow toggle for large ones
+  useEffect(() => {
+    if (totalCells <= 1000) setFitPage(true)
+  }, [totalCells])
+
+  // --- Particle animation loop ---
+  useEffect(() => {
+    if (particles.length === 0) return
+    const interval = setInterval(() => {
+      setParticles(prev => {
+        const next = prev.map(p => ({
+          ...p,
+          x: p.x + p.vx,
+          y: p.y + p.vy,
+          vy: p.vy + 0.15,
+          life: p.life - 1,
+        })).filter(p => p.life > 0)
+        return next
+      })
+    }, 20)
+    return () => clearInterval(interval)
+  }, [particles.length])
+
+  // --- Shake effect ---
+  useEffect(() => {
+    if (shaking) {
+      const t = setTimeout(() => setShaking(false), 150)
+      return () => clearTimeout(t)
+    }
+  }, [shaking])
+
+  // --- Confetti burst ---
+  const burst = useCallback((cx: number, cy: number, count: number = 30) => {
+    const now = Date.now()
+    const newP: Particle[] = []
+    for (let i = 0; i < count; i++) {
+      const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5
+      const speed = 2 + Math.random() * 6
+      newP.push({
+        id: pid++,
+        x: cx,
+        y: cy,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 3,
+        life: 30 + Math.floor(Math.random() * 30),
+        color: COLORS[Math.floor(Math.random() * COLORS.length)],
+        char: CHARS[Math.floor(Math.random() * CHARS.length)],
+        size: 8 + Math.random() * 10,
+      })
+    }
+    setParticles(prev => [...prev, ...newP])
+  }, [])
+
+  // --- Celebration (every 10, 50, 100 milestones + completion) ---
+  const celebrate = useCallback((newFilled: number, total: number) => {
+    const rect = gridRef.current?.getBoundingClientRect()
+    if (!rect) return
+    const cx = rect.left + rect.width / 2
+    const cy = rect.top + rect.height / 2
+
+    // Each click = burst
+    burst(cx, cy, 15)
+    setShaking(true)
+
+    // Milestone bursts
+    const milestones = [10, 50, 100, 500, 1000]
+    for (const m of milestones) {
+      if ((newFilled % m === 0 || newFilled === m) && newFilled > 0) {
+        setTimeout(() => burst(cx + (Math.random() - 0.5) * 200, cy + (Math.random() - 0.5) * 200, 40), 100)
+      }
+    }
+
+    // Completion = massive party
+    if (newFilled >= total) {
+      for (let i = 0; i < 5; i++) {
+        setTimeout(() => burst(
+          cx + (Math.random() - 0.5) * 400,
+          cy + (Math.random() - 0.5) * 400,
+          50
+        ), i * 200)
+      }
+    }
+  }, [burst])
+
   // --- Helpers ---
   const persistStore = useCallback((s: Store) => {
     setStore(s)
@@ -82,33 +187,47 @@ export default function Page() {
   }, [])
 
   const increment = useCallback((amount: number) => {
-    const current = store[key] || 0
-    const next = Math.min(current + amount, totalCells)
-    persistStore({ ...store, [key]: next })
-  }, [key, store, totalCells, persistStore])
+    setStore(prev => {
+      const current = prev[key] || 0
+      const next = Math.min(current + amount, totalCells)
+      const newStore = { ...prev, [key]: next }
+      localStorage.setItem(SESSION_KEY, JSON.stringify(newStore))
+
+      // Only celebrate if actually filling new cells
+      if (next > current) {
+        celebrate(next, totalCells)
+      }
+
+      return newStore
+    })
+  }, [key, totalCells, celebrate])
 
   const reset = useCallback(() => {
-    const s = { ...store }
-    delete s[key]
-    persistStore(s)
+    setStore(prev => {
+      const s = { ...prev }
+      delete s[key]
+      localStorage.setItem(SESSION_KEY, JSON.stringify(s))
+      return s
+    })
     setFocused(0)
-  }, [key, store, persistStore])
+  }, [key])
 
   const handleKey = useCallback((e: React.KeyboardEvent) => {
     let idx = focused
-    switch (e.key) {
-      case 'ArrowRight': idx = Math.min(idx + 1, totalCells - 1); break
-      case 'ArrowLeft': idx = Math.max(idx - 1, 0); break
-      case 'ArrowDown': idx = Math.min(idx + cols, totalCells - 1); break
-      case 'ArrowUp': idx = Math.max(idx - cols, 0); break
-      case ' ':
-      case 'Enter':
-        e.preventDefault()
-        increment(1)
-        return
-      default: return
+    const keyMap: Record<string, number> = {
+      ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols,
+      d: 1, a: -1, s: cols, w: -cols,
+      D: 1, A: -1, S: cols, W: -cols,
     }
-    e.preventDefault()
+    if (e.key in keyMap) {
+      e.preventDefault()
+      idx = Math.max(0, Math.min(totalCells - 1, focused + keyMap[e.key]))
+    } else if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      increment(1)
+      return
+    } else return
+
     setFocused(idx)
     const el = gridRef.current?.querySelector(`[data-idx="${idx}"]`) as HTMLElement
     el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -123,22 +242,66 @@ export default function Page() {
   if (!mounted) return null
 
   const containerW = containerRef.current?.clientWidth ?? 400
-  const cellSize = Math.max(16, Math.floor((containerW - (cols - 1) * 1.5) / cols))
+  const gap = totalCells <= 1000 ? 1 : 0.5
+
+  function calcCellSize(): number {
+    const w = containerW
+    const headerEl = gridAreaRef.current?.previousElementSibling
+    const footerEl = gridAreaRef.current?.parentElement?.lastElementChild
+    const headerH = headerEl instanceof HTMLElement ? headerEl.offsetHeight : 0
+    const footerH = footerEl instanceof HTMLElement ? footerEl.offsetHeight : 0
+    const extraH = headerH + footerH + 60
+    const h = typeof window !== 'undefined' ? window.innerHeight - extraH : 600
+    const rows = Math.ceil(totalCells / cols)
+    const fromW = (w - (cols - 1) * gap) / cols
+    const fromH = (h - (rows - 1) * gap) / rows
+    const s = fitPage ? Math.min(fromW, fromH) : fromW
+    return Math.max(8, Math.floor(s))
+  }
+
+  const cellSize = calcCellSize()
 
   return (
-    <div className="min-h-dvh flex flex-col" style={{ background: 'var(--bg)', color: 'var(--fg)' }}>
+    <div className={`min-h-dvh flex flex-col ${shaking ? 'animate-shake' : ''}`}
+      style={{ background: 'var(--bg)', color: 'var(--fg)' }}>
+
+      {/* Particle layer */}
+      <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
+        {particles.map(p => (
+          <span key={p.id}
+            className="absolute"
+            style={{
+              left: p.x,
+              top: p.y,
+              color: p.color,
+              fontSize: p.size,
+              opacity: Math.max(0, p.life / 60),
+              transform: `rotate(${p.life * 10}deg)`,
+              transition: 'none',
+            }}>
+            {p.char}
+          </span>
+        ))}
+      </div>
+
       {/* Header */}
-      <header className="flex items-center justify-between px-2 py-1.5 sticky top-0 z-10"
+      <header className="flex items-center justify-between px-2 py-1 sticky top-0 z-10"
         style={{ background: 'var(--bg)', borderBottom: '1px solid var(--cell-border)' }}>
         <input
           value={gridName}
           onChange={e => { setGridName(e.target.value); localStorage.setItem(NAME_KEY, e.target.value) }}
-          placeholder="Name this grid"
-          className="bg-transparent border-0 outline-none text-sm font-semibold w-28"
+          placeholder="Name"
+          className="bg-transparent border-0 outline-none text-sm font-semibold w-20"
           style={{ color: 'var(--fg)' }}
         />
         <div className="flex items-center gap-1.5">
           <span className="text-xs font-mono opacity-60">{filled}/{totalCells}</span>
+          {totalCells > 1000 && (
+            <button onClick={() => setFitPage(p => !p)}
+              className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'var(--tab-bg)' }}>
+              {fitPage ? '∞' : '⇱'}
+            </button>
+          )}
           <button onClick={reset}
             className="text-xs px-1.5 py-1 rounded" style={{ background: 'var(--tab-bg)' }}>
             ↺
@@ -154,7 +317,7 @@ export default function Page() {
       <div className="flex items-center gap-1 px-2 pt-1.5 pb-1 overflow-x-auto">
         {(['morning', 'evening'] as const).map(s => (
           <button key={s} onClick={() => setSession(s)}
-            className="text-xs px-2.5 py-1 rounded font-medium capitalize"
+            className="text-[11px] px-2.5 py-1 rounded font-medium capitalize"
             style={{
               background: session === s ? 'var(--tab-active)' : 'var(--tab-bg)',
               color: session === s ? '#fff' : undefined,
@@ -165,7 +328,7 @@ export default function Page() {
         <span className="text-xs opacity-30 mx-1">|</span>
         {SUBTASKS.map((s, i) => (
           <button key={i} onClick={() => { setSubTask(i); setFocused(0) }}
-            className="text-xs px-2.5 py-1 rounded-full whitespace-nowrap"
+            className="text-[11px] px-2.5 py-1 rounded-full whitespace-nowrap"
             style={{
               background: subTask === i ? 'var(--tab-active)' : 'var(--tab-bg)',
               color: subTask === i ? '#fff' : undefined,
@@ -190,51 +353,62 @@ export default function Page() {
       </div>
 
       {/* Grid area */}
-      <div ref={containerRef} className="flex-1 overflow-auto px-2 pb-4" tabIndex={0}
+      <div ref={gridAreaRef} className="flex-1 overflow-auto px-2 pb-2" tabIndex={0}
         onKeyDown={handleKey} style={{ outline: 'none' }}>
-        {/* Completion overlay */}
         {done && (
-          <div className="text-center py-4 text-sm font-bold opacity-70">
-            ✓ Completed {totalCells}
+          <div className="text-center py-2 text-sm font-bold opacity-70">
+            ✓ {totalCells}
           </div>
         )}
 
         {!done && (
-          <div className="flex gap-2 pb-2">
+          <div className="flex gap-1 pb-1.5">
             <button onClick={() => increment(1)}
-              className="flex-1 text-xs py-1.5 rounded font-medium"
+              className="flex-1 text-[10px] py-1 rounded font-medium"
               style={{ background: 'var(--tab-bg)' }}>+1</button>
             <button onClick={() => increment(10)}
-              className="flex-1 text-xs py-1.5 rounded font-medium"
+              className="flex-1 text-[10px] py-1 rounded font-medium"
               style={{ background: 'var(--tab-bg)' }}>+10</button>
             <button onClick={() => increment(100)}
-              className="flex-1 text-xs py-1.5 rounded font-medium"
+              className="flex-1 text-[10px] py-1 rounded font-medium"
               style={{ background: 'var(--tab-bg)' }}>+100</button>
           </div>
         )}
 
         <div ref={gridRef}
-          className="grid gap-[1.5px] mx-auto"
+          className="grid mx-auto"
           style={{
             gridTemplateColumns: `repeat(${cols}, ${cellSize}px)`,
+            gap,
             width: 'fit-content',
           }}>
           {Array.from({ length: totalCells }, (_, i) => (
             <div key={i} data-idx={i}
-              onClick={() => increment(1)}
-              className="rounded-sm cursor-pointer transition-colors"
+              onClick={e => {
+                // Burst at click position
+                const r = (e.target as HTMLElement).getBoundingClientRect()
+                burst(r.left + r.width / 2, r.top + r.height / 2, 10)
+                increment(1)
+              }}
+              className="cursor-pointer transition-colors flex items-center justify-center overflow-hidden select-none"
               style={{
                 width: cellSize,
                 height: cellSize,
                 background: i < filled
                   ? 'var(--cell-filled)'
                   : focused === i
-                    ? done ? 'var(--cell-filled)' : 'var(--tab-active)'
+                    ? 'var(--tab-active)'
                     : 'var(--cell-bg)',
                 border: focused === i ? '2px solid var(--fg)' : '1px solid var(--cell-border)',
+                borderRadius: 1,
                 opacity: done ? 0.5 : 1,
-              }}
-            />
+                fontSize: Math.max(5, Math.min(8, cellSize * 0.22)),
+                lineHeight: 1,
+                fontWeight: 600,
+                color: i < filled || focused === i ? '#fff' : 'var(--fg)',
+              }}>
+              {i + 1}
+            </div>
           ))}
         </div>
       </div>
@@ -242,9 +416,18 @@ export default function Page() {
       {/* Footer */}
       <div className="flex items-center justify-between px-2 py-1 text-[10px] opacity-40 sticky bottom-0"
         style={{ background: 'var(--bg)', borderTop: '1px solid var(--cell-border)' }}>
-        <span>←↑↓→ · ␣</span>
-        <span>{cols}c · {cellSize}px</span>
+        <span>←↑↓→ wasd · ␣</span>
+        <span>{cols}c · {totalCells <= 1000 ? 'fit' : fitPage ? 'fit' : 'scroll'} · {cellSize}px</span>
       </div>
+
+      <style>{`
+        @keyframes shake {
+          0%, 100% { transform: translateX(0); }
+          25% { transform: translateX(-2px); }
+          75% { transform: translateX(2px); }
+        }
+        .animate-shake { animation: shake 0.15s ease-in-out; }
+      `}</style>
     </div>
   )
 }

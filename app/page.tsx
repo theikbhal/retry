@@ -47,7 +47,7 @@ export default function Page() {
   const [focused, setFocused] = useState(0)
   const [fitPage, setFitPage] = useState(true)
   const [particles, setParticles] = useState<Particle[]>([])
-  const [shaking, setShaking] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const gridAreaRef = useRef<HTMLDivElement>(null)
@@ -58,7 +58,6 @@ export default function Page() {
   const totalCells = target
   const done = filled >= totalCells
 
-  // --- Initialization ---
   useEffect(() => {
     setMounted(true)
     try {
@@ -75,13 +74,11 @@ export default function Page() {
     } catch {}
   }, [])
 
-  // --- Persist theme ---
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark')
     localStorage.setItem(THEME_KEY, theme)
   }, [theme])
 
-  // --- Auto-calculate cols based on width ---
   useEffect(() => {
     function calc() {
       if (typeof window === 'undefined') return
@@ -96,22 +93,17 @@ export default function Page() {
     return () => window.removeEventListener('resize', calc)
   }, [])
 
-  // Keep fitPage true for small grids, allow toggle for large ones
   useEffect(() => {
     if (totalCells <= 1000) setFitPage(true)
   }, [totalCells])
 
-  // --- Particle animation loop ---
   useEffect(() => {
     if (particles.length === 0) return
     const interval = setInterval(() => {
       setParticles(prev => {
         const next = prev.map(p => ({
-          ...p,
-          x: p.x + p.vx,
-          y: p.y + p.vy,
-          vy: p.vy + 0.15,
-          life: p.life - 1,
+          ...p, x: p.x + p.vx, y: p.y + p.vy,
+          vy: p.vy + 0.15, life: p.life - 1,
         })).filter(p => p.life > 0)
         return next
       })
@@ -119,25 +111,13 @@ export default function Page() {
     return () => clearInterval(interval)
   }, [particles.length])
 
-  // --- Shake effect ---
-  useEffect(() => {
-    if (shaking) {
-      const t = setTimeout(() => setShaking(false), 150)
-      return () => clearTimeout(t)
-    }
-  }, [shaking])
-
-  // --- Confetti burst ---
   const burst = useCallback((cx: number, cy: number, count: number = 30) => {
-    const now = Date.now()
     const newP: Particle[] = []
     for (let i = 0; i < count; i++) {
       const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5
       const speed = 2 + Math.random() * 6
       newP.push({
-        id: pid++,
-        x: cx,
-        y: cy,
+        id: pid++, x: cx, y: cy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed - 3,
         life: 30 + Math.floor(Math.random() * 30),
@@ -149,38 +129,25 @@ export default function Page() {
     setParticles(prev => [...prev, ...newP])
   }, [])
 
-  // --- Celebration (every 10, 50, 100 milestones + completion) ---
   const celebrate = useCallback((newFilled: number, total: number) => {
     const rect = gridRef.current?.getBoundingClientRect()
     if (!rect) return
     const cx = rect.left + rect.width / 2
     const cy = rect.top + rect.height / 2
-
-    // Each click = burst
     burst(cx, cy, 15)
-    setShaking(true)
-
-    // Milestone bursts
     const milestones = [10, 50, 100, 500, 1000]
     for (const m of milestones) {
       if ((newFilled % m === 0 || newFilled === m) && newFilled > 0) {
         setTimeout(() => burst(cx + (Math.random() - 0.5) * 200, cy + (Math.random() - 0.5) * 200, 40), 100)
       }
     }
-
-    // Completion = massive party
     if (newFilled >= total) {
       for (let i = 0; i < 5; i++) {
-        setTimeout(() => burst(
-          cx + (Math.random() - 0.5) * 400,
-          cy + (Math.random() - 0.5) * 400,
-          50
-        ), i * 200)
+        setTimeout(() => burst(cx + (Math.random() - 0.5) * 400, cy + (Math.random() - 0.5) * 400, 50), i * 200)
       }
     }
   }, [burst])
 
-  // --- Helpers ---
   const persistStore = useCallback((s: Store) => {
     setStore(s)
     localStorage.setItem(SESSION_KEY, JSON.stringify(s))
@@ -192,12 +159,7 @@ export default function Page() {
       const next = Math.min(current + amount, totalCells)
       const newStore = { ...prev, [key]: next }
       localStorage.setItem(SESSION_KEY, JSON.stringify(newStore))
-
-      // Only celebrate if actually filling new cells
-      if (next > current) {
-        celebrate(next, totalCells)
-      }
-
+      if (next > current) celebrate(next, totalCells)
       return newStore
     })
   }, [key, totalCells, celebrate])
@@ -213,7 +175,6 @@ export default function Page() {
   }, [key])
 
   const handleKey = useCallback((e: React.KeyboardEvent) => {
-    let idx = focused
     const keyMap: Record<string, number> = {
       ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols,
       d: 1, a: -1, s: cols, w: -cols,
@@ -221,16 +182,15 @@ export default function Page() {
     }
     if (e.key in keyMap) {
       e.preventDefault()
-      idx = Math.max(0, Math.min(totalCells - 1, focused + keyMap[e.key]))
+      const idx = Math.max(0, Math.min(totalCells - 1, focused + keyMap[e.key]))
+      setFocused(idx)
+      increment(1)
+      const el = gridRef.current?.querySelector(`[data-idx="${idx}"]`) as HTMLElement
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault()
       increment(1)
-      return
-    } else return
-
-    setFocused(idx)
-    const el = gridRef.current?.querySelector(`[data-idx="${idx}"]`) as HTMLElement
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
   }, [focused, cols, totalCells, increment])
 
   const setSession = useCallback((s: Session) => {
@@ -262,27 +222,51 @@ export default function Page() {
   const cellSize = calcCellSize()
 
   return (
-    <div className={`min-h-dvh flex flex-col ${shaking ? 'animate-shake' : ''}`}
+    <div className="min-h-dvh flex flex-col"
       style={{ background: 'var(--bg)', color: 'var(--fg)' }}>
 
       {/* Particle layer */}
       <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
         {particles.map(p => (
-          <span key={p.id}
-            className="absolute"
+          <span key={p.id} className="absolute"
             style={{
-              left: p.x,
-              top: p.y,
-              color: p.color,
-              fontSize: p.size,
-              opacity: Math.max(0, p.life / 60),
+              left: p.x, top: p.y, color: p.color,
+              fontSize: p.size, opacity: Math.max(0, p.life / 60),
               transform: `rotate(${p.life * 10}deg)`,
-              transition: 'none',
             }}>
             {p.char}
           </span>
         ))}
       </div>
+
+      {/* Help overlay */}
+      {showHelp && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4"
+          style={{ background: 'rgba(0,0,0,0.6)' }} onClick={() => setShowHelp(false)}>
+          <div className="rounded-xl p-5 max-w-sm w-full text-sm leading-relaxed"
+            style={{ background: 'var(--bg)', color: 'var(--fg)', border: '1px solid var(--cell-border)' }}
+            onClick={e => e.stopPropagation()}>
+            <h2 className="text-base font-bold mb-3">How to use Retry</h2>
+            <ul className="space-y-2 opacity-80">
+              <li><strong>Sessions</strong> — Morning / Evening for your daily adhkar</li>
+              <li><strong>Sub-tasks</strong> — Astaghfirullah, Darood, Teen Kalima</li>
+              <li><strong>Count tabs</strong> — 100, 300, 200, 1k, 2k, 3k, 5k, 7k targets</li>
+              <li><strong>Click</strong> any cell to fill it — confetti bursts!</li>
+              <li><strong>Arrow keys</strong> or <strong>WASD</strong> move and auto-fill each cell</li>
+              <li><strong>Space / Enter</strong> fills the focused cell</li>
+              <li><strong>+1 / +10 / +100</strong> buttons for quick counts</li>
+              <li><strong>∞ / ⇱</strong> toggles fit-all-on-page mode (large grids)</li>
+              <li><strong>Name</strong> your grid — saved in localStorage</li>
+              <li><strong>Dark/Light</strong> toggle for your preference</li>
+            </ul>
+            <button onClick={() => setShowHelp(false)}
+              className="mt-4 w-full py-2 rounded-lg text-sm font-semibold"
+              style={{ background: 'var(--tab-active)', color: '#fff' }}>
+              Got it
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Header */}
       <header className="flex items-center justify-between px-2 py-1 sticky top-0 z-10"
@@ -302,6 +286,10 @@ export default function Page() {
               {fitPage ? '∞' : '⇱'}
             </button>
           )}
+          <button onClick={() => setShowHelp(true)}
+            className="text-xs px-2 py-0.5 rounded font-bold" style={{ background: 'var(--tab-bg)' }}>
+            ?
+          </button>
           <button onClick={reset}
             className="text-xs px-1.5 py-1 rounded" style={{ background: 'var(--tab-bg)' }}>
             ↺
@@ -379,32 +367,25 @@ export default function Page() {
           className="grid mx-auto"
           style={{
             gridTemplateColumns: `repeat(${cols}, ${cellSize}px)`,
-            gap,
-            width: 'fit-content',
+            gap, width: 'fit-content',
           }}>
           {Array.from({ length: totalCells }, (_, i) => (
             <div key={i} data-idx={i}
               onClick={e => {
-                // Burst at click position
                 const r = (e.target as HTMLElement).getBoundingClientRect()
                 burst(r.left + r.width / 2, r.top + r.height / 2, 10)
                 increment(1)
               }}
               className="cursor-pointer transition-colors flex items-center justify-center overflow-hidden select-none"
               style={{
-                width: cellSize,
-                height: cellSize,
+                width: cellSize, height: cellSize,
                 background: i < filled
                   ? 'var(--cell-filled)'
-                  : focused === i
-                    ? 'var(--tab-active)'
-                    : 'var(--cell-bg)',
+                  : focused === i ? 'var(--tab-active)' : 'var(--cell-bg)',
                 border: focused === i ? '2px solid var(--fg)' : '1px solid var(--cell-border)',
-                borderRadius: 1,
-                opacity: done ? 0.5 : 1,
+                borderRadius: 1, opacity: done ? 0.5 : 1,
                 fontSize: Math.max(5, Math.min(8, cellSize * 0.22)),
-                lineHeight: 1,
-                fontWeight: 600,
+                lineHeight: 1, fontWeight: 600,
                 color: i < filled || focused === i ? '#fff' : 'var(--fg)',
               }}>
               {i + 1}
@@ -416,18 +397,9 @@ export default function Page() {
       {/* Footer */}
       <div className="flex items-center justify-between px-2 py-1 text-[10px] opacity-40 sticky bottom-0"
         style={{ background: 'var(--bg)', borderTop: '1px solid var(--cell-border)' }}>
-        <span>←↑↓→ wasd · ␣</span>
+        <span>←↑↓→ wasd · auto-fill</span>
         <span>{cols}c · {totalCells <= 1000 ? 'fit' : fitPage ? 'fit' : 'scroll'} · {cellSize}px</span>
       </div>
-
-      <style>{`
-        @keyframes shake {
-          0%, 100% { transform: translateX(0); }
-          25% { transform: translateX(-2px); }
-          75% { transform: translateX(2px); }
-        }
-        .animate-shake { animation: shake 0.15s ease-in-out; }
-      `}</style>
     </div>
   )
 }
